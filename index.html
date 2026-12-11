@@ -3792,6 +3792,13 @@ function openM_pedido_pago(id){
         '</div>' +
         '<button type="button" class="btn btn-g" style="margin-top:8px" onclick="addRefuerzoSena(' + id + ')">+ Agregar refuerzo</button>' +
       '</div>' : '') +
+    '<div style="font-size:12px;font-weight:600;color:var(--ink2);margin-bottom:8px">✏️ Datos del pedido <span style="font-weight:400;color:var(--ink4)">(podés corregirlos y tocar "Guardar cambios")</span></div>' +
+    '<div class="fg" style="margin-bottom:12px">' +
+      '<div class="fr"><label>Cliente</label><input id="pe-cli" type="text" value="'+pedAttr(p.cliente)+'"></div>' +
+      '<div class="fr"><label>Teléfono / WhatsApp</label><input id="pe-tel" type="text" value="'+pedAttr(p.tel)+'"></div>' +
+      '<div class="fr"><label>Detalle</label><input id="pe-det" type="text" value="'+pedAttr(p.detalle)+'"></div>' +
+      '<div class="fr"><label>Total del pedido ($)</label><input id="pe-tot" type="number" min="0" value="'+(p.total||0)+'"></div>' +
+    '</div>' +
     '<div class="fg">' +
       '<div class="fr"><label>Estado del pedido</label>' +
         '<select id="ped-est">' +
@@ -3802,7 +3809,7 @@ function openM_pedido_pago(id){
       '</div>' +
       '<div class="fr"><label>Fecha entrega est.</label><input id="ped-ent" type="date" value="'+(p.entrega||'')+'"></div>' +
       '<div class="fr"><label>Costo total del pedido ($) <span style="font-size:11px;color:var(--ink4)">(reparte la ganancia entre los pagos)</span></label><input id="ped-costo" type="number" min="0" value="'+pedCosto(p)+'"></div>' +
-      '<div class="fr" style="grid-column:1/-1"><label>Notas</label><input id="ped-notas" type="text" value="'+(p.notas||'')+'" placeholder="Observaciones..."></div>' +
+      '<div class="fr" style="grid-column:1/-1"><label>Notas</label><input id="ped-notas" type="text" value="'+pedAttr(p.notas)+'" placeholder="Observaciones..."></div>' +
     '</div>' +
     (saldo>0 ? '<div style="background:var(--amber-bg);border:1px solid var(--amber);border-radius:var(--radl);padding:12px 14px;margin-top:12px">' +
       '<div style="font-size:12px;font-weight:600;color:var(--amber-t);margin-bottom:8px">Registrar pago del saldo</div>' +
@@ -3821,6 +3828,42 @@ function openM_pedido_pago(id){
     '</div>';
   editId = id;
   document.getElementById('modal').classList.add('open');
+}
+
+function pedAttr(v){
+  return String(v==null?'':v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+// Aplica las correcciones de cliente / teléfono / detalle / total hechas en el modal del pedido.
+// Devuelve false si algo no es válido (y no cambia nada).
+function pedLeerDatos(p){
+  var elTot = document.getElementById('pe-tot');
+  if(!elTot) return true;
+  var cli = (document.getElementById('pe-cli').value||'').trim();
+  var tot = parseFloat(elTot.value)||0;
+  if(!cli){ snack('El cliente no puede quedar vacío'); return false; }
+  if(!(tot > 0)){ snack('El total no puede ser 0'); return false; }
+  if(tot < (p.sena||0)){ snack('El total no puede ser menor a lo ya cobrado (' + $p(p.sena) + ')'); return false; }
+  var cambioNombre = (cli !== p.cliente) || ((document.getElementById('pe-det').value||'') !== (p.detalle||''));
+  var totalViejo = p.total;
+  p.cliente = cli;
+  p.tel     = document.getElementById('pe-tel').value||'';
+  p.detalle = document.getElementById('pe-det').value||'';
+  p.total   = tot;
+  if(cambioNombre){
+    // Actualizar el nombre de las filas de Ventas que vienen de este pedido
+    pedVentas(p).forEach(function(v){
+      var tipo = String(v.nombre||'').split(' — ')[0];
+      v.nombre = tipo + ' — ' + p.cliente + (p.detalle ? ' · ' + String(p.detalle).slice(0,40) : '');
+      if(v.notas) v.notas = String(v.notas).replace(/Encargo de .*$/, 'Encargo de ' + p.cliente);
+    });
+  }
+  if(tot !== totalViejo){
+    var saldo = p.total - (p.sena||0);
+    if(saldo > 0 && p.estado === 'Entregado') p.estado = 'Parcialmente pagado';
+    // La ganancia de cada cobro se reparte según el total: recalcular con el total corregido
+    pedRecalc(p);
+  }
+  return true;
 }
 
 function aplicarRefuerzoPendiente(p){
@@ -3845,9 +3888,13 @@ function aplicarRefuerzoPendiente(p){
 
 function savePedEdit(pedId){
   var p = pedidos.find(function(x){ return x.id===pedId; }); if(!p) return;
+  var estAntes = p.estado, totAntes = p.total;
+  if(!pedLeerDatos(p)) return;
   var montoRef = aplicarRefuerzoPendiente(p);
   pedLeerCosto(p);
   p.estado  = document.getElementById('ped-est').value;
+  // Si el total cambió y quedó saldo, no dejarlo como "Entregado" salvo que el usuario lo elija a mano
+  if(p.total !== totAntes && p.estado === 'Entregado' && estAntes === 'Entregado' && (p.total - p.sena) > 0) p.estado = 'Parcialmente pagado';
   p.entrega = document.getElementById('ped-ent').value||'';
   p.notas   = document.getElementById('ped-notas').value||'';
   closeM(); save(); render();
@@ -3856,9 +3903,13 @@ function savePedEdit(pedId){
 
 function savePago(pedId){
   var p = pedidos.find(function(x){ return x.id===pedId; }); if(!p) return;
+  var montoIn = parseFloat(document.getElementById('pago-monto').value)||0;
+  if(!montoIn){ snack('Ingresá el monto'); return; }
+  if(!pedLeerDatos(p)) return;
   var montoRefAplicado = aplicarRefuerzoPendiente(p);
-  var monto = parseFloat(document.getElementById('pago-monto').value)||0;
-  if(!monto){ snack('Ingresá el monto'); return; }
+  var monto = montoIn;
+  if(monto > p.total - p.sena) monto = Math.max(0, p.total - p.sena);
+  if(monto <= 0 && montoRefAplicado <= 0){ pedLeerCosto(p); closeM(); save(); render(); snack('Pedido actualizado ✓ (no quedaba saldo para cobrar)'); return; }
   // Si ya se aplicó un refuerzo arriba, el campo "Monto a cobrar" puede haber quedado
   // con el saldo viejo (previo al refuerzo) — lo topeamos al saldo real restante.
   if(montoRefAplicado > 0){
