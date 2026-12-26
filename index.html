@@ -131,7 +131,7 @@ tr:hover td{background:var(--paper2)}
 .fg{display:grid;grid-template-columns:1fr 1fr;gap:13px}
 .fr{display:flex;flex-direction:column;gap:4px}
 label{font-size:12px;color:var(--ink3);font-weight:500}
-input[type=text],input[type=number],input[type=date],select,textarea{font-family:'DM Sans',sans-serif;font-size:13px;background:var(--surf);color:var(--ink);border:1px solid var(--bord2);border-radius:var(--rad);padding:8px 11px;outline:none;transition:border .15s;width:100%}
+input[type=text],input[type=number],input[type=date],input[type=time],select,textarea{font-family:'DM Sans',sans-serif;font-size:13px;background:var(--surf);color:var(--ink);border:1px solid var(--bord2);border-radius:var(--rad);padding:8px 11px;outline:none;transition:border .15s;width:100%}
 input:focus,select:focus,textarea:focus{border-color:var(--wood-l);box-shadow:0 0 0 3px rgba(193,122,58,.1)}
 textarea{resize:vertical;min-height:68px}
 
@@ -479,8 +479,9 @@ textarea{resize:vertical;min-height:68px}
         <div class="card">
           <div class="ch"><div><div class="cht">Registrar visita</div><div class="chs">Cargá en el momento, tarda 10 seg</div></div></div>
           <div style="padding:14px 18px;display:grid;grid-template-columns:1fr 1fr;gap:10px">
-            <div class="fr"><label>Fecha</label><input type="date" id="vfecha"></div>
-            <div class="fr"><label>Tipo de visita</label>
+            <div class="fr"><label>Fecha</label><input type="date" id="vfecha" onchange="visFechaCambio()"></div>
+            <div class="fr"><label>Hora en que entró</label><input type="time" id="vhora" oninput="this.dataset.manual='1'"></div>
+            <div class="fr" style="grid-column:1/-1"><label>Tipo de visita</label>
               <select id="vtipo">
                 <option value="Comprador">🛒 Compró</option>
                 <option value="Busca producto">🔍 Busca producto específico</option>
@@ -498,6 +499,13 @@ textarea{resize:vertical;min-height:68px}
           <div style="padding:14px 18px" id="vis-res"></div>
         </div>
       </div>
+      <div class="card" style="margin-bottom:16px">
+        <div class="ch">
+          <div><div class="cht">Horarios con más gente</div><div class="chs">Personas que entraron al local, por hora</div></div>
+          <select id="fvishmes" onchange="rVisHoras()" aria-label="Período" style="width:auto;flex:none;font-size:12px;padding:4px 8px;border:1px solid var(--bord2);border-radius:var(--rad);background:var(--surf);font-family:'DM Sans',sans-serif"><option value="">Todos los meses</option></select>
+        </div>
+        <div style="padding:14px 18px" id="vis-horas"></div>
+      </div>
       <div class="card">
         <div class="ch">
           <div><div class="cht">Historial de visitas</div></div>
@@ -506,7 +514,7 @@ textarea{resize:vertical;min-height:68px}
             <select id="fvistipo" onchange="rVis()" style="font-size:12px;padding:4px 8px;border:1px solid var(--bord2);border-radius:var(--rad);background:var(--surf);font-family:'DM Sans',sans-serif"><option value="">Todos los tipos</option><option>Comprador</option><option>Busca producto</option><option>Curioso</option><option>Consulta de Whatsapp</option><option>Consulta de Facebook</option></select>
           </div>
         </div>
-        <table><thead><tr><th>Fecha</th><th>Tipo</th><th>Detalle</th><th></th></tr></thead><tbody id="vis-tbody"></tbody></table>
+        <table><thead><tr><th>Fecha</th><th>Hora</th><th>Tipo</th><th>Detalle</th><th></th></tr></thead><tbody id="vis-tbody"></tbody></table>
       </div>
     </div>
 
@@ -2442,6 +2450,83 @@ function rCot(){
 }
 
 // ── VISITAS ───────────────────────────────────────────────────────────────────
+function vis2(n){ return (n<10?'0':'') + n; }
+function visFechaLocal(d){ return d.getFullYear() + '-' + vis2(d.getMonth()+1) + '-' + vis2(d.getDate()); }
+function visHoraLocal(d){ return vis2(d.getHours()) + ':' + vis2(d.getMinutes()); }
+function visEsConsulta(v){ return v.tipo==='Consulta de Whatsapp' || v.tipo==='Consulta de Facebook'; }
+
+// Mantiene fecha y hora al día en el formulario, salvo que se hayan tocado a mano
+function visReloj(){
+  var f = document.getElementById('vfecha'), h = document.getElementById('vhora');
+  if(!f || !h) return;
+  var d = new Date();
+  if(!f.dataset.manual) f.value = visFechaLocal(d);
+  if(!h.dataset.manual) h.value = f.value===visFechaLocal(d) ? visHoraLocal(d) : '';
+}
+function visFechaCambio(){
+  var f = document.getElementById('vfecha');
+  if(f.value && f.value!==visFechaLocal(new Date())) f.dataset.manual = '1';
+  else delete f.dataset.manual;
+  visReloj();
+}
+setInterval(visReloj, 15000);
+
+// Hora de cada visita: {id: {h:'17:30', aprox:bool}}
+// Las visitas viejas no tienen hora: se estima con el momento de carga (está en el id),
+// solo si se cargó el mismo día y no fue parte de una tanda de 3 o más seguidas.
+function visHoras(){
+  var out = {}, est = [];
+  visitas.forEach(function(v){
+    if(v.hora){ out[v.id] = {h:v.hora, aprox:false}; return; }
+    var ms = +v.id; if(ms > 1e15) ms = ms/1000;
+    if(ms > 1.6e12 && ms < 4e12) est.push({v:v, ms:ms});
+  });
+  est.sort(function(a,b){ return a.ms-b.ms; });
+  var i = 0;
+  while(i < est.length){
+    var j = i+1;
+    while(j < est.length && est[j].ms-est[j-1].ms < 120000) j++;
+    if(j-i < 3) for(var k=i; k<j; k++){
+      var d = new Date(est[k].ms);
+      if(visFechaLocal(d)===est[k].v.fecha) out[est[k].v.id] = {h:visHoraLocal(d), aprox:true};
+    }
+    i = j;
+  }
+  return out;
+}
+
+function rVisHoras(){
+  var cont = document.getElementById('vis-horas'); if(!cont) return;
+  var mes = document.getElementById('fvishmes').value;
+  var horas = visHoras(), ex = {}, ap = {}, n = 0, nAp = 0, sin = 0, min = 24, max = -1;
+  visitas.forEach(function(v){
+    if(visEsConsulta(v) || (mes && v.fecha.slice(0,7)!==mes)) return;
+    var x = horas[v.id]; if(!x){ sin++; return; }
+    var h = parseInt(x.h, 10), t = x.aprox ? ap : ex;
+    t[h] = (t[h]||0)+1; n++; if(x.aprox) nAp++;
+    if(h<min) min = h; if(h>max) max = h;
+  });
+  if(!n){ cont.innerHTML = '<div style="font-size:13px;color:var(--ink3)">Todavía no hay visitas con hora en este período.</div>'; return; }
+  var tot = function(h){ return (ex[h]||0)+(ap[h]||0); }, top = 0, pico = [], h;
+  for(h=min; h<=max; h++) top = Math.max(top, tot(h));
+  for(h=min; h<=max; h++) if(tot(h)===top) pico.push(h+' a '+(h+1)+' h');
+  var html = '<div style="font-size:14px;margin-bottom:12px">Hora pico: <strong>' + pico.join(' y ') + '</strong> <span style="color:var(--ink3)">(' + top + ' de ' + n + ' visitas, ' + Math.round(top/n*100) + '%)</span></div>';
+  for(h=min; h<=max; h++){
+    var c = tot(h), e = ex[h]||0, a = ap[h]||0;
+    html += '<div title="' + h + ' a ' + (h+1) + ' h: ' + c + ' visitas" style="display:flex;align-items:center;gap:10px;height:24px;font-size:12px">' +
+      '<span style="width:58px;text-align:right;color:var(--ink3);white-space:nowrap">' + h + ' a ' + (h+1) + ' h</span>' +
+      '<span style="flex:1;display:flex;height:14px;gap:' + (e&&a?2:0) + 'px">' +
+        '<span style="width:' + (e/top*100) + '%;background:var(--wood)"></span>' +
+        '<span style="width:' + (a/top*100) + '%;background:var(--wood-l);opacity:.55"></span></span>' +
+      '<span style="width:76px;font-weight:' + (c===top?700:500) + '">' + c + ' <span style="color:var(--ink3);font-weight:400">· ' + Math.round(c/n*100) + '%</span></span></div>';
+  }
+  var notas = [];
+  if(nAp) notas.push('<span style="display:inline-block;width:10px;height:10px;background:var(--wood);margin-right:4px"></span>hora registrada &nbsp; <span style="display:inline-block;width:10px;height:10px;background:var(--wood-l);opacity:.55;margin-right:4px"></span>hora aproximada (visitas viejas, según cuándo se cargaron)');
+  if(sin) notas.push(sin + (sin===1?' visita sin hora no está incluida.':' visitas sin hora no están incluidas.'));
+  if(notas.length) html += '<div style="font-size:12px;color:var(--ink3);margin-top:12px;line-height:1.7">' + notas.join('<br>') + '</div>';
+  cont.innerHTML = html;
+}
+
 function rVis(){
   var wa    = visitas.filter(function(v){ return v.tipo==='Consulta de Whatsapp'; }).length;
   var fb    = visitas.filter(function(v){ return v.tipo==='Consulta de Facebook'; }).length;
@@ -2476,23 +2561,28 @@ function rVis(){
     srow('Tasa de conversión', '<span style="color:var(--green);font-weight:600">' + tasa + '%</span>') +
     srow('Visitas con intención', '<span style="color:var(--amber);font-weight:600">' + inten + '%</span>');
 
-  var vf = document.getElementById('vfecha');
-  if(vf && !vf.value) vf.value = hoy();
+  visReloj();
 
   var meses = [];
   visitas.forEach(function(v){ var m=v.fecha.slice(0,7); if(meses.indexOf(m)<0) meses.push(m); });
   meses.sort().reverse();
   var selM = document.getElementById('fvismes');
   if(selM){ var c2=selM.value; selM.innerHTML='<option value="">Todos los meses</option>'+meses.map(function(m){ return '<option value="'+m+'">'+m+'</option>'; }).join(''); if(c2) selM.value=c2; }
+  var selH = document.getElementById('fvishmes');
+  if(selH){ var c3=selH.value; selH.innerHTML='<option value="">Todos los meses</option>'+meses.map(function(m){ return '<option value="'+m+'">'+m+'</option>'; }).join(''); if(meses.indexOf(c3)>=0) selH.value=c3; }
+  rVisHoras();
+  var horas = visHoras();
 
   var mf = document.getElementById('fvismes') ? document.getElementById('fvismes').value : '';
   var tf = document.getElementById('fvistipo') ? document.getElementById('fvistipo').value : '';
-  var list = visitas.slice().sort(function(a,b){ return b.fecha.localeCompare(a.fecha); });
+  var hd = function(v){ return horas[v.id] ? horas[v.id].h : ''; };
+  var list = visitas.slice().sort(function(a,b){ return b.fecha.localeCompare(a.fecha) || hd(b).localeCompare(hd(a)); });
   if(mf) list = list.filter(function(v){ return v.fecha.slice(0,7)===mf; });
   if(tf) list = list.filter(function(v){ return v.tipo===tf; });
 
   document.getElementById('vis-tbody').innerHTML = list.length ? list.map(function(v){
     return '<tr><td style="font-size:12px;color:var(--ink3)">' + fmtFecha(v.fecha) + '</td>' +
+      '<td style="font-size:12px;white-space:nowrap;color:var(' + (v.hora?'--ink':'--ink3') + ')">' + (horas[v.id] ? (horas[v.id].aprox?'≈ ':'') + horas[v.id].h : '—') + '</td>' +
       '<td>' + visB(v.tipo) + '</td>' +
       '<td style="font-size:13px;color:var(--ink3)">' + (v.det||'—') + '</td>' +
       '<td><div style="display:flex;gap:5px">' +
@@ -2939,10 +3029,15 @@ function saveCot(){
 }
 
 function saveVisita(){
-  var fecha = document.getElementById('vfecha').value||hoy();
+  visReloj();
+  var elF = document.getElementById('vfecha'), elH = document.getElementById('vhora');
+  var ahora = new Date();
+  var fecha = elF.value||visFechaLocal(ahora);
+  var hora  = elH.value||(fecha===visFechaLocal(ahora) ? visHoraLocal(ahora) : '');
   var tipo  = document.getElementById('vtipo').value;
   var det   = document.getElementById('vdet').value||'';
-  visitas.push({id: newId(), fecha: fecha, tipo: tipo, det: det});
+  visitas.push({id: newId(), fecha: fecha, hora: hora, tipo: tipo, det: det});
+  delete elH.dataset.manual; visReloj();
   document.getElementById('vdet').value = '';
   save(); rVis(); snack('Visita registrada ✓');
 }
@@ -3045,6 +3140,7 @@ function openEditVis(id){
   document.getElementById('mbody').innerHTML =
     '<div class="fg">' +
       '<div class="fr"><label>Fecha</label><input id="ev-fecha" type="date" value="' + (v.fecha||'') + '"></div>' +
+      '<div class="fr"><label>Hora en que entró</label><input id="ev-hora" type="time" value="' + (v.hora||'') + '"></div>' +
       '<div class="fr"><label>Tipo de visita</label>' +
         '<select id="ev-tipo">' +
           '<option value="Comprador"'   + (v.tipo==='Comprador'      ?' selected':'') + '>🛒 Compró</option>' +
@@ -3066,6 +3162,7 @@ function openEditVis(id){
 function saveEditVis(id){
   var v = visitas.find(function(x){ return x.id===id; }); if(!v) return;
   v.fecha = document.getElementById('ev-fecha').value || v.fecha;
+  v.hora  = document.getElementById('ev-hora').value || '';
   v.tipo  = document.getElementById('ev-tipo').value;
   v.det   = document.getElementById('ev-det').value || '';
   closeM(); save(); rVis(); snack('Visita actualizada ✓');
@@ -4238,7 +4335,7 @@ popCatSelects();
 render();
 
 document.getElementById('sbdate').textContent = new Date().toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'});
-document.getElementById('vfecha').value = hoy();
+visReloj();
 document.getElementById('tactions').innerHTML = pages.dashboard.a;
 popCatSelects();
 
