@@ -2492,36 +2492,43 @@ function visHoras(){
     }
     i = j;
   }
+  // Las del historial que quedaron sin hora (hasta el 26/12/2026) se reparten por criterio de Maxi:
+  // mitad a la mañana (10 a 13 h) y mitad a la tarde (17 a 20 h). No es un dato medido.
+  visitas.filter(function(v){ return !out[v.id] && !visEsConsulta(v) && +v.id < 1798291800000000; })
+    .sort(function(a,b){ return a.id-b.id; })
+    .forEach(function(v,n){ out[v.id] = {h:[10,17,11,18,12,19][n%6]+':00', rep:n%2 ? 'tarde' : 'mañana'}; });
   return out;
 }
 
 function rVisHoras(){
   var cont = document.getElementById('vis-horas'); if(!cont) return;
   var mes = document.getElementById('fvishmes').value;
-  var horas = visHoras(), ex = {}, ap = {}, n = 0, nAp = 0, sin = 0, min = 24, max = -1;
+  var horas = visHoras(), ex = {}, ap = {}, re = {}, n = 0, nAp = 0, nRe = 0, sin = 0, min = 24, max = -1;
   visitas.forEach(function(v){
     if(visEsConsulta(v) || (mes && v.fecha.slice(0,7)!==mes)) return;
     var x = horas[v.id]; if(!x){ sin++; return; }
-    var h = parseInt(x.h, 10), t = x.aprox ? ap : ex;
-    t[h] = (t[h]||0)+1; n++; if(x.aprox) nAp++;
+    var h = parseInt(x.h, 10), t = x.rep ? re : x.aprox ? ap : ex;
+    t[h] = (t[h]||0)+1; n++; if(x.aprox) nAp++; if(x.rep) nRe++;
     if(h<min) min = h; if(h>max) max = h;
   });
   if(!n){ cont.innerHTML = '<div style="font-size:13px;color:var(--ink3)">Todavía no hay visitas con hora en este período.</div>'; return; }
-  var tot = function(h){ return (ex[h]||0)+(ap[h]||0); }, top = 0, pico = [], h;
+  var tot = function(h){ return (ex[h]||0)+(ap[h]||0)+(re[h]||0); }, top = 0, pico = [], h;
   for(h=min; h<=max; h++) top = Math.max(top, tot(h));
   for(h=min; h<=max; h++) if(tot(h)===top) pico.push(h+' a '+(h+1)+' h');
   var html = '<div style="font-size:14px;margin-bottom:12px">Hora pico: <strong>' + pico.join(' y ') + '</strong> <span style="color:var(--ink3)">(' + top + ' de ' + n + ' visitas, ' + Math.round(top/n*100) + '%)</span></div>';
   for(h=min; h<=max; h++){
-    var c = tot(h), e = ex[h]||0, a = ap[h]||0;
+    var c = tot(h), e = ex[h]||0, a = ap[h]||0, q = re[h]||0;
     html += '<div title="' + h + ' a ' + (h+1) + ' h: ' + c + ' visitas" style="display:flex;align-items:center;gap:10px;height:24px;font-size:12px">' +
       '<span style="width:58px;text-align:right;color:var(--ink3);white-space:nowrap">' + h + ' a ' + (h+1) + ' h</span>' +
-      '<span style="flex:1;display:flex;height:14px;gap:' + (e&&a?2:0) + 'px">' +
+      '<span style="flex:1;display:flex;height:14px;gap:' + (c?2:0) + 'px">' +
         '<span style="width:' + (e/top*100) + '%;background:var(--wood)"></span>' +
-        '<span style="width:' + (a/top*100) + '%;background:var(--wood-l);opacity:.55"></span></span>' +
+        '<span style="width:' + (a/top*100) + '%;background:var(--wood-l);opacity:.55"></span>' +
+        '<span style="width:' + (q/top*100) + '%;background:var(--paper3)"></span></span>' +
       '<span style="width:76px;font-weight:' + (c===top?700:500) + '">' + c + ' <span style="color:var(--ink3);font-weight:400">· ' + Math.round(c/n*100) + '%</span></span></div>';
   }
   var notas = [];
   if(nAp) notas.push('<span style="display:inline-block;width:10px;height:10px;background:var(--wood);margin-right:4px"></span>hora registrada &nbsp; <span style="display:inline-block;width:10px;height:10px;background:var(--wood-l);opacity:.55;margin-right:4px"></span>hora aproximada (visitas viejas, según cuándo se cargaron)');
+  if(nRe) notas.push('<span style="display:inline-block;width:10px;height:10px;background:var(--paper3);margin-right:4px"></span>' + nRe + ' repartidas mitad a la mañana y mitad a la tarde (no se sabe la hora)');
   if(sin) notas.push(sin + (sin===1?' visita sin hora no está incluida.':' visitas sin hora no están incluidas.'));
   if(notas.length) html += '<div style="font-size:12px;color:var(--ink3);margin-top:12px;line-height:1.7">' + notas.join('<br>') + '</div>';
   cont.innerHTML = html;
@@ -2582,7 +2589,7 @@ function rVis(){
 
   document.getElementById('vis-tbody').innerHTML = list.length ? list.map(function(v){
     return '<tr><td style="font-size:12px;color:var(--ink3)">' + fmtFecha(v.fecha) + '</td>' +
-      '<td style="font-size:12px;white-space:nowrap;color:var(' + (v.hora?'--ink':'--ink3') + ')">' + (horas[v.id] ? (horas[v.id].aprox?'≈ ':'') + horas[v.id].h : '—') + '</td>' +
+      '<td style="font-size:12px;white-space:nowrap;color:var(' + (v.hora?'--ink':'--ink3') + ')">' + (horas[v.id] ? horas[v.id].rep || (horas[v.id].aprox?'≈ ':'') + horas[v.id].h : '—') + '</td>' +
       '<td>' + visB(v.tipo) + '</td>' +
       '<td style="font-size:13px;color:var(--ink3)">' + (v.det||'—') + '</td>' +
       '<td><div style="display:flex;gap:5px">' +
