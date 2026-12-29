@@ -222,6 +222,7 @@ textarea{resize:vertical;min-height:68px}
 /* PEDIDOS */
 .ped-badge-pen{background:#EDE9FE;color:#4C1D95}
 .ped-badge-par{background:var(--amber-bg);color:var(--amber-t)}
+.ped-badge-pag{background:#DBEAFE;color:#1E3A8A}
 .ped-badge-ent{background:var(--green-bg);color:var(--green-t)}
 .ped-badge-can{background:var(--red-bg);color:var(--red-t)}
 .saldo-chip{display:inline-flex;padding:3px 9px;border-radius:20px;font-size:11px;font-weight:600;background:var(--red-bg);color:var(--red-t)}
@@ -376,7 +377,7 @@ textarea{resize:vertical;min-height:68px}
     <div id="pedidos" class="sec">
       <div class="kg" id="ped-kpis"></div>
       <div class="fb">
-        <select id="fped-est" onchange="rPed()"><option value="">Solo activos</option><option value="Todos">Todos</option><option>Pendiente</option><option>Parcialmente pagado</option><option>Entregado</option><option>Cancelado</option></select>
+        <select id="fped-est" onchange="rPed()"><option value="">Solo activos</option><option value="Todos">Todos</option><option>Pendiente</option><option>Parcialmente pagado</option><option>Pagado, falta entregar</option><option>Entregado</option><option>Cancelado</option></select>
         <select id="fped-mes" onchange="rPed()"><option value="">Todos los meses</option></select>
       </div>
       <div class="card">
@@ -2206,7 +2207,7 @@ function rDash(){
   if(pend>0) alerts.push('⏰ <b>' + pend + ' venta(s) pendiente(s)</b> esperando confirmación');
   var cotPend = cotizaciones.filter(function(c){ return c.estado==='Pendiente'; }).length;
   if(cotPend>0) alerts.push('📋 <b>' + cotPend + ' cotización(es) pendiente(s)</b> sin cerrar');
-  var pedPend = pedidos.filter(function(p){ return p.estado==='Pendiente' || p.estado==='Parcialmente pagado'; }).length;
+  var pedPend = pedidos.filter(function(p){ return p.estado!=='Entregado' && p.estado!=='Cancelado'; }).length;
   var saldoTotal = pedidos.filter(function(p){ return p.estado!=='Cancelado'&&p.estado!=='Entregado'; }).reduce(function(s,p){ return s+(p.total-p.sena); },0);
   if(pedPend>0) alerts.push('📦 <b>' + pedPend + ' pedido(s) pendiente(s)</b> · Saldo por cobrar: <b>' + $p(saldoTotal) + '</b>');
   var ac = document.getElementById('dash-alerts');
@@ -2862,7 +2863,7 @@ function savePedido(){
     metSena: met,
     entrega: ent,
     notas: notas,
-    estado: sena >= tot ? 'Parcialmente pagado' : 'Pendiente',
+    estado: sena >= tot ? PED_PAGADO : 'Pendiente',
     costo: parseFloat((document.getElementById('ped-costo')||{}).value)||0,
     items: []
   });
@@ -3205,10 +3206,28 @@ function dl(name, type, content){
 }
 
 // ── PEDIDOS ───────────────────────────────────────────────────────────────────
+var PED_PAGADO = 'Pagado, falta entregar';
+// Estado real del pedido: "Entregado" y "Cancelado" los decide el usuario; si no, sin saldo = pagado y falta entregar
+function pedEst(p){
+  if(p.estado==='Entregado' || p.estado==='Cancelado') return p.estado;
+  if(p.total > 0 && (p.total - (p.sena||0)) <= 0) return PED_PAGADO;
+  if(p.estado==='Pendiente' || p.estado==='Parcialmente pagado') return p.estado;
+  return p.sena > 0 ? 'Parcialmente pagado' : 'Pendiente';
+}
+function pedEntregar(id){
+  var p = pedidos.find(function(x){ return x.id===id; }); if(!p) return;
+  var saldo = p.total - (p.sena||0);
+  if(!confirm(saldo > 0
+    ? 'OJO: ' + p.cliente + ' todavía debe ' + $p(saldo) + '. Si lo marcás como entregado, sale de la lista de activos y ese saldo deja de sumarse a lo pendiente. ¿Marcarlo igual?'
+    : '¿Marcar como entregado el pedido de ' + p.cliente + '?')) return;
+  p.estado = 'Entregado';
+  save(); render(); snack('✓ Pedido de ' + p.cliente + ' entregado');
+}
 function pedEstBadge(e){
   var m = {
     'Pendiente':'ped-badge-pen',
     'Parcialmente pagado':'ped-badge-par',
+    'Pagado, falta entregar':'ped-badge-pag',
     'Entregado':'ped-badge-ent',
     'Cancelado':'ped-badge-can'
   };
@@ -3217,8 +3236,9 @@ function pedEstBadge(e){
 
 function rPed(){
   var total  = pedidos.length;
-  var pend   = pedidos.filter(function(p){ return p.estado==='Pendiente'; }).length;
-  var parc   = pedidos.filter(function(p){ return p.estado==='Parcialmente pagado'; }).length;
+  var pend   = pedidos.filter(function(p){ return pedEst(p)==='Pendiente'; }).length;
+  var pagSin = pedidos.filter(function(p){ return pedEst(p)===PED_PAGADO; }).length;
+  var sinEnt = pedidos.filter(function(p){ return p.estado!=='Entregado' && p.estado!=='Cancelado'; }).length;
   var ent    = pedidos.filter(function(p){ return p.estado==='Entregado'; }).length;
   var saldo  = pedidos.filter(function(p){ return p.estado!=='Cancelado'&&p.estado!=='Entregado'; })
                       .reduce(function(s,p){ return s+(p.total-p.sena); }, 0);
@@ -3227,7 +3247,7 @@ function rPed(){
   document.getElementById('ped-kpis').innerHTML =
     kpiHtml('k-wood','iw','📦', total, 'Total pedidos', pend+' pendientes') +
     kpiHtml('k-amber','ia','💰', $p(senaCob), 'Señas cobradas', 'recibidas') +
-    kpiHtml('k-gold','ig','⏳', parc+pend, 'Sin entregar', 'en producción/espera') +
+    kpiHtml('k-gold','ig','⏳', sinEnt, 'Sin entregar', pagSin+' ya pagados') +
     kpiHtml('k-green','igr','✅', ent, 'Entregados', 'completados');
 
   // populate mes filter
@@ -3243,7 +3263,7 @@ function rPed(){
   if(ef === 'Todos'){
     // show all
   } else if(ef){
-    list = list.filter(function(p){ return p.estado===ef; });
+    list = list.filter(function(p){ return pedEst(p)===ef; });
   } else {
     // Por defecto: mostrar solo activos (no entregados ni cancelados)
     list = list.filter(function(p){ return p.estado!=='Entregado' && p.estado!=='Cancelado'; });
@@ -3264,10 +3284,11 @@ function rPed(){
         pedMovs(p).map(function(mv){ return '<div style="font-size:11px;font-weight:400;color:var(--ink3);white-space:nowrap">' + mv.tipo + ' ' + fmtFecha(mv.fecha) + ' · ' + $p(mv.monto) + '</div>'; }).join('') +
       '</td>' +
       '<td>' + saldoHtml + '</td>' +
-      '<td>' + pedEstBadge(p.estado) + '</td>' +
+      '<td>' + pedEstBadge(pedEst(p)) + '</td>' +
       '<td style="font-size:12px;color:var(--ink3)">' + (p.entrega||'—') + '</td>' +
       '<td><div style="display:flex;gap:5px">' +
         '<button class="btn btn-sm" onclick="openM_pedido_pago(' + p.id + ')">Ver / Pagar</button>' +
+        (p.estado!=='Entregado' && p.estado!=='Cancelado' ? '<button class="btn btn-sm btn-g" style="white-space:nowrap" onclick="pedEntregar(' + p.id + ')">✓ Entregado</button>' : '') +
         '<button class="btn btn-sm btn-d" onclick="delPed(' + p.id + ')">×</button>' +
       '</div></td></tr>';
   }).join('') : empty('📦','Sin pedidos. Los encargos con seña aparecen acá.');
@@ -3851,7 +3872,7 @@ function saveSena(){
     fecha: fechaVenta, cliente: cli, tel: telSena, detalle: det,
     total: tot, sena: sena, metSena: met,
     entrega: ent, notas: notas,
-    estado: (tot-sena)<=0 ? 'Pagado' : 'Pendiente',
+    estado: (tot-sena)<=0 ? PED_PAGADO : 'Pendiente',
     items: cart.map(function(i){ return {pid:i.pid, nombre:i.nombre, qty:i.qty, pu:i.pu, cu:i.cu, cat:i.cat}; }),
     costo: parseFloat((document.getElementById('sena-costo')||{}).value)||0,
     refuerzos: []
@@ -3911,8 +3932,8 @@ function openM_pedido_pago(id){
     '<div class="fg">' +
       '<div class="fr"><label>Estado del pedido</label>' +
         '<select id="ped-est">' +
-          ['Pendiente','Parcialmente pagado','Entregado','Cancelado'].map(function(o){
-            return '<option'+(p.estado===o?' selected':'')+'>'+o+'</option>';
+          ['Pendiente','Parcialmente pagado',PED_PAGADO,'Entregado','Cancelado'].map(function(o){
+            return '<option'+(pedEst(p)===o?' selected':'')+'>'+o+'</option>';
           }).join('') +
         '</select>' +
       '</div>' +
@@ -4004,6 +4025,7 @@ function savePedEdit(pedId){
   p.estado  = document.getElementById('ped-est').value;
   // Si el total cambió y quedó saldo, no dejarlo como "Entregado" salvo que el usuario lo elija a mano
   if(p.total !== totAntes && p.estado === 'Entregado' && estAntes === 'Entregado' && (p.total - p.sena) > 0) p.estado = 'Parcialmente pagado';
+  p.estado  = pedEst(p);
   p.entrega = document.getElementById('ped-ent').value||'';
   p.notas   = document.getElementById('ped-notas').value||'';
   closeM(); save(); render();
@@ -4044,8 +4066,9 @@ function savePago(pedId){
   pedLeerCosto(p);
   pedCobro(p, saldoRestante <= 0 ? 'Pago final' : 'Pago parcial', monto, ((document.getElementById('pago-fecha') && document.getElementById('pago-fecha').value) || hoy()), met);
   if(saldoRestante <= 0){
-    p.estado = 'Entregado';
-    snack('✓ Pedido de ' + p.cliente + ' saldado' + (pedCosto(p) > 0 ? '' : ' · Falta cargar el costo para ver la ganancia'));
+    // Cobrar el saldo no significa entregar: solo queda Entregado si se eligió ese estado
+    p.estado = pedEst(p);
+    snack('✓ Pedido de ' + p.cliente + ' saldado' + (p.estado === PED_PAGADO ? ' · Falta entregar' : '') + (pedCosto(p) > 0 ? '' : ' · Falta cargar el costo para ver la ganancia'));
   } else {
     snack('✓ Pago de ' + $p(monto) + ' registrado · Saldo restante: ' + $p(saldoRestante));
   }
@@ -4064,6 +4087,7 @@ function addRefuerzoSena(pedId){
   p.refuerzos.push({id: newId(), fecha: ((document.getElementById('refuerzo-fecha') && document.getElementById('refuerzo-fecha').value) || hoy()), monto: monto, metodo: met});
   if(p.estado === 'Pendiente') p.estado = 'Parcialmente pagado';
   var saldoRestante = p.total - p.sena;
+  p.estado = pedEst(p);
   pedLeerCosto(p);
   pedCobro(p, 'Refuerzo de seña', monto, ((document.getElementById('refuerzo-fecha') && document.getElementById('refuerzo-fecha').value) || hoy()), met);
   save(); render();
